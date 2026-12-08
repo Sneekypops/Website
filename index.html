@@ -3,25 +3,26 @@
 <head>
 <link rel="icon" href="data:,">
 <style>
-  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: transparent; font-family: sans-serif; user-select: none; }
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #FFAA3B; font-family: sans-serif; user-select: none; }
   canvas { display: block; width: 100vw; height: 100vh; touch-action: none; cursor: grab; }
   canvas:active { cursor: grabbing; }
-  #ui { position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%); z-index: 20; display: flex; align-items: center; gap: 8px; background: rgba(18,18,22,0.85); padding: 7px 14px; border-radius: 99px; border: 1px solid rgba(255,255,255,0.15); color: #fff; font-size: 12px; }
+  #ui { position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%); z-index: 20; display: flex; align-items: center; gap: 6px; background: rgba(18,18,22,0.85); padding: 7px 14px; border-radius: 99px; border: 1px solid rgba(255,255,255,0.15); color: #fff; font-size: 12px; }
   #ui button { background: rgba(255,255,255,0.14); color: #fff; border: none; border-radius: 6px; padding: 5px 10px; font-weight: 600; cursor: pointer; }
   #ui button:hover { background: rgba(255,255,255,0.28); }
-  #scrub { width: 130px; accent-color: #00ffcc; cursor: pointer; }
-  #lbl { min-width: 72px; text-align: center; font-variant-numeric: tabular-nums; color: #cbd5e1; }
+  #scrub { width: 120px; accent-color: #FFAA3B; cursor: pointer; }
+  #lbl { min-width: 68px; text-align: center; font-variant-numeric: tabular-nums; color: #cbd5e1; }
 </style>
 <script type="importmap">{ "imports": { "three": "./three.module.js" } }</script>
 </head>
 <body>
 <div id="ui">
-  <button id="prev">&#9664;</button>
-  <button id="play">Pause</button>
-  <button id="next">&#9654;</button>
+  <button id="prev" title="Previous Frame">&#9664;</button>
+  <button id="play" title="Play / Pause">Pause</button>
+  <button id="next" title="Next Frame">&#9654;</button>
   <input id="scrub" type="range" min="0" max="1" step="1" value="0">
   <span id="lbl">0 / 0</span>
-  <button id="cam">Cam</button>
+  <button id="zout" title="Zoom Out">&minus;</button>
+  <button id="zin" title="Zoom In">+</button>
 </div>
 <script type="module">
 import * as THREE from './three.module.js';
@@ -30,13 +31,17 @@ import { GLTFLoader } from './GLTFLoader.js';
 
 const MODEL_URL = './3DAsssets/BTN/PC_T_DashMoves_TestWeb.glb';
 const ROOT_NAME = 'DEF_Root';
-const FPS = 30, DIST = 4.0, ANGLE = -45, AIM_Y = 0.7, CAM_Y = 1.1;
+const FPS = 30, ANGLE = -45, AIM_Y = 0.7, CAM_Y = 1.1;
+const MIN_DIST = 1.5, MAX_DIST = 10.0;
 
 const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xFFAA3B);
+
 const defCam = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.1, 100);
 let activeCam = defCam, bakedCam = null, usingBaked = false;
+let targetDist = 4.0, currentDist = 4.0;
 
-const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setSize(innerWidth, innerHeight);
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -45,23 +50,31 @@ document.body.appendChild(renderer.domElement);
 const controls = new OrbitControls(defCam, renderer.domElement);
 controls.enableDamping = true;
 controls.dampingFactor = 0.05;
-controls.enableZoom = false; // Keeps Wix page scroll working
+controls.enableZoom = true;
+controls.minDistance = MIN_DIST;
+controls.maxDistance = MAX_DIST;
 
-// Hand control to OrbitControls if user drags while viewing baked camera
-renderer.domElement.addEventListener('pointerdown', (e) => {
-  e.stopPropagation();
+function takeOverCamera() {
   if (usingBaked && bakedCam) {
     bakedCam.getWorldPosition(defCam.position);
     bakedCam.getWorldQuaternion(defCam.quaternion);
     defCam.fov = bakedCam.fov || 45;
     defCam.updateProjectionMatrix();
     if (rootBone) { rootBone.getWorldPosition(controls.target); controls.target.y += AIM_Y; }
+    currentDist = targetDist = defCam.position.distanceTo(controls.target);
     usingBaked = false; activeCam = defCam; controls.enabled = true; controls.update();
   }
-});
+}
+
+renderer.domElement.addEventListener('pointerdown', (e) => { e.stopPropagation(); takeOverCamera(); });
+renderer.domElement.addEventListener('wheel', () => {
+  takeOverCamera();
+  targetDist = THREE.MathUtils.clamp(defCam.position.distanceTo(controls.target), MIN_DIST, MAX_DIST);
+  currentDist = targetDist;
+}, { passive: true });
 
 const btnPlay = document.getElementById('play'), btnPrev = document.getElementById('prev');
-const btnNext = document.getElementById('next'), btnCam = document.getElementById('cam');
+const btnNext = document.getElementById('next'), btnZin = document.getElementById('zin'), btnZout = document.getElementById('zout');
 const scrub = document.getElementById('scrub'), lbl = document.getElementById('lbl');
 
 const step = 1 / FPS;
@@ -98,24 +111,18 @@ new GLTFLoader().load(MODEL_URL, (gltf) => {
     bakedCam = gltf.cameras[0];
     bakedCam.aspect = innerWidth / innerHeight;
     bakedCam.updateProjectionMatrix();
-  }
-  resetCam();
-  setFrame(0);
-});
-
-function resetCam() {
-  if (bakedCam) {
     usingBaked = true; activeCam = bakedCam; controls.enabled = false;
   } else {
-    usingBaked = false; activeCam = defCam; controls.enabled = true;
     const t = new THREE.Vector3(0, AIM_Y, 0);
     if (rootBone) { rootBone.updateWorldMatrix(true, false); rootBone.getWorldPosition(t); t.y += AIM_Y; }
     const rad = THREE.MathUtils.degToRad(ANGLE);
     controls.target.copy(t);
-    defCam.position.set(t.x + Math.sin(rad) * DIST, t.y + (CAM_Y - AIM_Y), t.z + Math.cos(rad) * DIST);
+    defCam.position.set(t.x + Math.sin(rad) * targetDist, t.y + (CAM_Y - AIM_Y), t.z + Math.cos(rad) * targetDist);
+    currentDist = targetDist = defCam.position.distanceTo(controls.target);
     controls.update();
   }
-}
+  setFrame(0);
+});
 
 function setFrame(idx) {
   if (!mixer || !actions.length) return;
@@ -129,23 +136,49 @@ function setFrame(idx) {
     const p = new THREE.Vector3();
     rootBone.updateWorldMatrix(true, false); rootBone.getWorldPosition(p); p.y += AIM_Y;
     const d = p.sub(controls.target);
-    controls.target.add(d); defCam.position.add(d); controls.update();
+    controls.target.add(d); defCam.position.add(d);
   }
 }
 
+function zoomBy(deltaDist) {
+  takeOverCamera();
+  currentDist = defCam.position.distanceTo(controls.target);
+  targetDist = THREE.MathUtils.clamp(targetDist + deltaDist, MIN_DIST, MAX_DIST);
+}
+
+btnZin.onclick  = () => zoomBy(-0.8);
+btnZout.onclick = () => zoomBy(0.8);
 btnPlay.onclick = () => { playing = !playing; btnPlay.textContent = playing ? 'Pause' : 'Play'; acc = 0; };
 btnPrev.onclick = () => { playing = false; btnPlay.textContent = 'Play'; setFrame(frame - 1); };
 btnNext.onclick = () => { playing = false; btnPlay.textContent = 'Play'; setFrame(frame + 1); };
-btnCam.onclick  = resetCam;
 scrub.oninput   = (e) => { playing = false; btnPlay.textContent = 'Play'; setFrame(+e.target.value); };
-onkeydown = (e) => { if (e.code === 'Space') { e.preventDefault(); btnPlay.click(); } else if (e.code === 'ArrowLeft') btnPrev.click(); else if (e.code === 'ArrowRight') btnNext.click(); };
-onresize  = () => { defCam.aspect = innerWidth / innerHeight; defCam.updateProjectionMatrix(); if (bakedCam) { bakedCam.aspect = innerWidth / innerHeight; bakedCam.updateProjectionMatrix(); } renderer.setSize(innerWidth, innerHeight); };
+onkeydown = (e) => {
+  if (e.code === 'Space') { e.preventDefault(); btnPlay.click(); }
+  else if (e.code === 'ArrowLeft') btnPrev.click();
+  else if (e.code === 'ArrowRight') btnNext.click();
+  else if (e.key === '+' || e.key === '=') btnZin.click();
+  else if (e.key === '-' || e.key === '_') btnZout.click();
+};
+onresize = () => {
+  defCam.aspect = innerWidth / innerHeight; defCam.updateProjectionMatrix();
+  if (bakedCam) { bakedCam.aspect = innerWidth / innerHeight; bakedCam.updateProjectionMatrix(); }
+  renderer.setSize(innerWidth, innerHeight);
+};
 
+const zoomDir = new THREE.Vector3();
 (function loop(now) {
   requestAnimationFrame(loop);
   const dt = Math.min((now - last) / 1000, 0.1); last = now;
   if (playing && mixer) { acc += dt; while (acc >= step) { setFrame(frame + 1); acc -= step; } }
-  if (controls.enabled) controls.update();
+
+  if (controls.enabled) {
+    controls.update();
+    if (Math.abs(targetDist - currentDist) > 0.001) {
+      currentDist = THREE.MathUtils.lerp(currentDist, targetDist, 1 - Math.exp(-10 * dt));
+      zoomDir.subVectors(defCam.position, controls.target).normalize();
+      defCam.position.copy(controls.target).addScaledVector(zoomDir, currentDist);
+    }
+  }
   renderer.render(scene, activeCam);
 })(performance.now());
 </script>
