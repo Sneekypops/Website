@@ -43,7 +43,7 @@ document.body.appendChild(renderer.domElement);
 const controls = new OrbitControls(defCam, renderer.domElement);
 controls.enableDamping = true; controls.dampingFactor = 0.05;
 controls.minDistance = MIN_D; controls.maxDistance = MAX_D;
-controls.autoRotate = AUTO_SPIN; controls.autoRotateSpeed = 2.0;
+controls.autoRotate = AUTO_SPIN; controls.autoRotateSpeed = 4.0;
 if (SCROLL_MODE) { controls.enableZoom = false; controls.enableRotate = false; }
 
 function takeOver() {
@@ -63,6 +63,20 @@ let last = performance.now(), acc = 0, playing = !SCROLL_MODE, frame = 0, total 
 function syncPlay() {
     $('ico-pause').style.display = playing ? 'block' : 'none';
     $('ico-play').style.display = playing ? 'none' : 'block';
+}
+
+const mouseTilt = new THREE.Vector2(0, 0);
+if (folderMode === 'gallery') {
+    window.addEventListener('pointermove', (e) => {
+        mouseTilt.x = (e.clientX / innerWidth) * 2 - 1;
+        mouseTilt.y = (e.clientY / innerHeight) * 2 - 1;
+    });
+    window.addEventListener('message', (e) => {
+        if (e.data?.type === 'wixMouse') {
+            mouseTilt.x = e.data.nx;
+            mouseTilt.y = e.data.ny;
+        }
+    });
 }
 
 
@@ -168,6 +182,19 @@ const zDir = new THREE.Vector3();
       zDir.subVectors(defCam.position, controls.target).normalize();
       defCam.position.copy(controls.target).addScaledVector(zDir, currentDist);
     }
+    }
+    if (folderMode === 'gallery' && loadedModel) {
+    const maxTilt = 0.28; // ~16 degrees max lean toward mouse
+    const ease = 1 - Math.exp(-8 * dt);
+    loadedModel.rotation.x = THREE.MathUtils.lerp(loadedModel.rotation.x, mouseTilt.y * maxTilt, ease);
+    loadedModel.rotation.z = THREE.MathUtils.lerp(loadedModel.rotation.z, -mouseTilt.x * maxTilt, ease);
   }
+    if (folderMode === 'gallery' && loadedModel) {
+        const maxTilt = 0.28; // ~16 degrees max lean toward mouse
+        const ease = 1 - Math.exp(-8 * dt);
+        loadedModel.rotation.x = THREE.MathUtils.lerp(loadedModel.rotation.x, mouseTilt.y * maxTilt, ease);
+        loadedModel.rotation.z = THREE.MathUtils.lerp(loadedModel.rotation.z, -mouseTilt.x * maxTilt, ease);
+    }
+
   renderer.render(scene, activeCam);
 })(performance.now());
