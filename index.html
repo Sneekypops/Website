@@ -1,14 +1,10 @@
 <!DOCTYPE html>
 <html>
 <head>
+  <link rel="icon" href="data:,">
   <style>
     body { margin: 0; overflow: hidden; background: transparent; font-family: sans-serif; }
     canvas { display: block; width: 100vw; height: 100vh; }
-    #status {
-      position: absolute; top: 10px; left: 10px; z-index: 10;
-      background: rgba(0, 0, 0, 0.85); color: #00ffcc;
-      padding: 8px 12px; border-radius: 6px; font-size: 13px;
-    }
   </style>
   <script type="importmap">
     {
@@ -19,90 +15,117 @@
   </script>
 </head>
 <body>
-  <div id="status">Loading local Three.js...</div>
-
   <script type="module">
     import * as THREE from './three.module.js';
     import { OrbitControls } from './OrbitControls.js';
     import { GLTFLoader } from './GLTFLoader.js';
 
-    const statusBox = document.getElementById('status');
-    const MODEL_URL = './3DAsssets/BTN/PC_T_DashMoves_TestWeb.glb';
+    // ==========================================
+    // RENDER & ANIMATION SPECIFICATIONS
+    // ==========================================
+    const MODEL_URL    = './3DAsssets/BTN/PC_T_DashMoves_TestWeb.glb';
+    const TARGET_FPS   = 30;    // Stepped animation frame rate
+    const DOUBLE_SIDE  = true;  // Fixes hollow / missing / inverted faces
+    const ALPHA_CUTOUT = 0.5;   // Crisp alpha cutout threshold (set 0 to disable)
+    // ==========================================
 
+    // 1. Scene & Camera
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 100);
     camera.position.set(0, 1.5, 4);
 
+    // 2. Renderer (Pure flat sRGB output)
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     renderer.setSize(window.innerWidth, window.innerHeight);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
     document.body.appendChild(renderer.domElement);
 
-    // Three-point studio lighting (no extra environment files needed)
-    scene.add(new THREE.AmbientLight(0xffffff, 1.2));
-    const keyLight = new THREE.DirectionalLight(0xffffff, 2.0);
-    keyLight.position.set(5, 10, 7);
-    scene.add(keyLight);
-    const rimLight = new THREE.DirectionalLight(0xddeeff, 1.0);
-    rimLight.position.set(-5, 3, -5);
-    scene.add(rimLight);
-
+    // 3. Mouse & Touch Controls
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
 
-    const clock = new THREE.Clock();
+    // 4. Load Model, Apply Flat Unlit Materials & Fix Faces
+    const stepInterval = 1 / TARGET_FPS;
+    let lastTime = performance.now();
+    let timeAccumulator = 0;
     let mixer;
 
-    statusBox.textContent = 'Loading PC_T_DashMoves_TestWeb.glb...';
-
     const loader = new GLTFLoader();
-    loader.load(
-      MODEL_URL,
-      (gltf) => {
-        statusBox.style.display = 'none';
-        const model = gltf.scene;
+    loader.load(MODEL_URL, (gltf) => {
+      const model = gltf.scene;
 
-        const box = new THREE.Box3().setFromObject(model);
-        const center = box.getCenter(new THREE.Vector3());
-        const size = box.getSize(new THREE.Vector3()).length();
-        if (size > 0) {
-          model.position.sub(center);
-          model.scale.setScalar(2.5 / size);
-        }
-        scene.add(model);
+      model.traverse((child) => {
+        if (child.isMesh && child.material) {
+          const oldMats = Array.isArray(child.material) ? child.material : [child.material];
 
-        if (gltf.animations && gltf.animations.length > 0) {
-          mixer = new THREE.AnimationMixer(model);
-          gltf.animations.forEach((clip) => mixer.clipAction(clip).play());
+          const flatMats = oldMats.map((oldMat) => {
+            if (oldMat.map) {
+              oldMat.map.colorSpace = THREE.SRGBColorSpace;
+              oldMat.map.needsUpdate = true;
+            }
+
+            return new THREE.MeshBasicMaterial({
+              map: oldMat.map || null,
+              color: oldMat.color ? oldMat.color : 0xffffff,
+              vertexColors: oldMat.vertexColors || false,
+              side: DOUBLE_SIDE ? THREE.DoubleSide : THREE.FrontSide,
+              transparent: false,
+              alphaTest: oldMat.map ? ALPHA_CUTOUT : 0,
+              depthWrite: true,
+              depthTest: true
+            });
+          });
+
+          child.material = Array.isArray(child.material) ? flatMats : flatMats[0];
         }
-      },
-      (progress) => {
-        if (progress.total > 0) {
-          const pct = Math.round((progress.loaded / progress.total) * 100);
-          statusBox.textContent = `Loading: ${pct}%`;
-        }
-      },
-      (error) => {
-        statusBox.style.color = '#ff6666';
-        statusBox.textContent = 'Error: ' + error.message;
+      });
+
+      // Auto-center and scale model to fit view
+      const box = new THREE.Box3().setFromObject(model);
+      const center = box.getCenter(new THREE.Vector3());
+      const size = box.getSize(new THREE.Vector3()).length();
+      if (size > 0) {
+        model.position.sub(center);
+        model.scale.setScalar(2.5 / size);
       }
-    );
+      scene.add(model);
 
+      // Play all baked animations
+      if (gltf.animations && gltf.animations.length > 0) {
+        mixer = new THREE.AnimationMixer(model);
+        gltf.animations.forEach((clip) => {
+          mixer.clipAction(clip).play();
+        });
+      }
+    });
+
+    // 5. Responsive Resize
     window.addEventListener('resize', () => {
       camera.aspect = window.innerWidth / window.innerHeight;
       camera.updateProjectionMatrix();
       renderer.setSize(window.innerWidth, window.innerHeight);
     });
 
-    function animate() {
+    // 6. Stepped 30 FPS Animation Loop (using performance.now instead of deprecated Clock)
+    function animate(now) {
       requestAnimationFrame(animate);
-      const delta = clock.getDelta();
-      if (mixer) mixer.update(delta);
+
+      const delta = (now - lastTime) / 1000;
+      lastTime = now;
+
+      if (mixer) {
+        timeAccumulator += Math.min(delta, 0.1); // Cap delta so tab-switching doesn't fast-forward
+        while (timeAccumulator >= stepInterval) {
+          mixer.update(stepInterval);
+          timeAccumulator -= stepInterval;
+        }
+      }
+
       controls.update();
       renderer.render(scene, camera);
     }
-    animate();
+    requestAnimationFrame(animate);
   </script>
 </body>
 </html>
