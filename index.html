@@ -21,12 +21,14 @@
     import { GLTFLoader } from './GLTFLoader.js';
 
     // ==========================================
-    // RENDER & ANIMATION SPECIFICATIONS
+    // RENDER, ANIMATION & CAMERA SPECIFICATIONS
     // ==========================================
-    const MODEL_URL    = './3DAsssets/BTN/PC_T_DashMoves_TestWeb.glb';
-    const TARGET_FPS   = 30;    // Stepped animation frame rate
-    const DOUBLE_SIDE  = true;  // Fixes hollow / missing / inverted faces
-    const ALPHA_CUTOUT = 0.5;   // Crisp alpha cutout threshold (set 0 to disable)
+    const MODEL_URL         = './3DAsssets/BTN/PC_T_DashMoves_TestWeb.glb';
+    const TARGET_FPS        = 30;    // Stepped character animation frame rate
+    const BACKFACE_CULL     = true;  // true = FrontSide culling, false = DoubleSide
+    const ALPHA_CUTOUT      = 0.5;   // Crisp alpha cutout threshold (set 0 to disable)
+    const TRACK_CHARACTER   = true;  // Follows character movement dynamically
+    const CAMERA_SMOOTHNESS = 10.0;  // Higher = tighter follow (15), Lower = floatier/smoother (6)
     // ==========================================
 
     // 1. Scene & Camera
@@ -45,11 +47,18 @@
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
 
-    // 4. Load Model, Apply Flat Unlit Materials & Fix Faces
+    // 4. Load Model, Apply Flat Materials, Backface Culling & Animation
     const stepInterval = 1 / TARGET_FPS;
     let lastTime = performance.now();
     let timeAccumulator = 0;
     let mixer;
+    let loadedModel = null;
+
+    // Tracking vectors: desiredAnchor updates at 30 FPS; smoothedAnchor glides every frame
+    const trackingBox    = new THREE.Box3();
+    const desiredAnchor  = new THREE.Vector3();
+    const smoothedAnchor = new THREE.Vector3();
+    const frameStepDelta = new THREE.Vector3();
 
     const loader = new GLTFLoader();
     loader.load(MODEL_URL, (gltf) => {
@@ -57,6 +66,10 @@
 
       model.traverse((child) => {
         if (child.isMesh && child.material) {
+          if (child.isSkinnedMesh) {
+            child.frustumCulled = false;
+          }
+
           const oldMats = Array.isArray(child.material) ? child.material : [child.material];
 
           const flatMats = oldMats.map((oldMat) => {
@@ -69,7 +82,7 @@
               map: oldMat.map || null,
               color: oldMat.color ? oldMat.color : 0xffffff,
               vertexColors: oldMat.vertexColors || false,
-              side: DOUBLE_SIDE ? THREE.DoubleSide : THREE.FrontSide,
+              side: BACKFACE_CULL ? THREE.FrontSide : THREE.DoubleSide,
               transparent: false,
               alphaTest: oldMat.map ? ALPHA_CUTOUT : 0,
               depthWrite: true,
@@ -81,7 +94,7 @@
         }
       });
 
-      // Auto-center and scale model to fit view
+      // Initial center and scale
       const box = new THREE.Box3().setFromObject(model);
       const center = box.getCenter(new THREE.Vector3());
       const size = box.getSize(new THREE.Vector3()).length();
@@ -90,6 +103,7 @@
         model.scale.setScalar(2.5 / size);
       }
       scene.add(model);
+      loadedModel = model;
 
       // Play all baked animations
       if (gltf.animations && gltf.animations.length > 0) {
@@ -97,7 +111,17 @@
         gltf.animations.forEach((clip) => {
           mixer.clipAction(clip).play();
         });
+        mixer.update(0);
       }
+
+      // Initialize both anchors at Frame 0 center
+      model.updateMatrixWorld(true);
+      trackingBox.setFromObject(model);
+      trackingBox.getCenter(desiredAnchor);
+      smoothedAnchor.copy(desiredAnchor);
+
+      controls.target.copy(smoothedAnchor);
+      controls.update();
     });
 
     // 5. Responsive Resize
@@ -107,18 +131,38 @@
       renderer.setSize(window.innerWidth, window.innerHeight);
     });
 
-    // 6. Stepped 30 FPS Animation Loop (using performance.now instead of deprecated Clock)
+    // 6. Stepped 30 FPS Character + Smooth Full-Framerate Camera Follow
     function animate(now) {
       requestAnimationFrame(animate);
 
-      const delta = (now - lastTime) / 1000;
+      const delta = Math.min((now - lastTime) / 1000, 0.1);
       lastTime = now;
 
-      if (mixer) {
-        timeAccumulator += Math.min(delta, 0.1); // Cap delta so tab-switching doesn't fast-forward
+      if (mixer && loadedModel) {
+        timeAccumulator += delta;
+        let stepped = false;
+
         while (timeAccumulator >= stepInterval) {
           mixer.update(stepInterval);
           timeAccumulator -= stepInterval;
+          stepped = true;
+        }
+
+        // Sample the character's new world position on the 30 FPS step
+        if (stepped && TRACK_CHARACTER) {
+          loadedModel.updateMatrixWorld(true);
+          trackingBox.setFromObject(loadedModel);
+          trackingBox.getCenter(desiredAnchor);
+        }
+
+        // Smoothly glide the camera toward desiredAnchor on EVERY render frame (60Hz/120Hz+)
+        if (TRACK_CHARACTER) {
+          const smoothFactor = 1 - Math.exp(-CAMERA_SMOOTHNESS * delta);
+          frameStepDelta.subVectors(desiredAnchor, smoothedAnchor).multiplyScalar(smoothFactor);
+
+          smoothedAnchor.add(frameStepDelta);
+          controls.target.add(frameStepDelta);
+          camera.position.add(frameStepDelta);
         }
       }
 
