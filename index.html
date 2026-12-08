@@ -10,23 +10,40 @@
       padding: 8px 12px; border-radius: 6px; font-size: 13px;
     }
   </style>
-  <script src="https://unpkg.com"></script>
-  <script src="https://unpkg.com"></script>
-  <script src="https://unpkg.com"></script>
-  <script src="https://unpkg.com"></script>
-  <script src="https://unpkg.com"></script>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://jsdelivr.net",
+        "three/addons/": "https://jsdelivr.net"
+      }
+    }
+  </script>
 </head>
 <body>
-  <div id="status">Checking file...</div>
+  <div id="status">Loading 3D engine...</div>
 
-  <script>
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+    import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+    import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
     const statusBox = document.getElementById('status');
     const MODEL_URL = './3DAsssets/BTN/PC_T_DashMoves_TestWeb.glb';
 
-    window.addEventListener('error', function(e) {
-      statusBox.style.color = '#ff6666';
-      statusBox.textContent = 'Crash: ' + e.message;
-    });
+    // ==========================================
+    // EASY LIGHTING & SHADING SETTINGS
+    // ==========================================
+    const SETTINGS = {
+      exposure: 1.0,          // Overall brightness (0.5 = dark, 1.0 = normal, 1.5 = bright)
+      studioReflections: 0.4, // Soft 360 studio reflection strength (0.0 to 1.0)
+      sunIntensity: 1.8,      // Main spotlight strength
+      rimIntensity: 0.8,      // Back edge-light strength
+      overrideShading: false, // Change to true to override material roughness/metalness
+      roughness: 0.5,
+      metalness: 0.1
+    };
 
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 100);
@@ -36,21 +53,26 @@
     renderer.setSize(window.innerWidth, window.innerHeight);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.outputEncoding = THREE.sRGBEncoding;
+    renderer.toneMappingExposure = SETTINGS.exposure;
     document.body.appendChild(renderer.domElement);
 
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
     scene.environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
+    scene.environmentIntensity = SETTINGS.studioReflections;
 
-    const keyLight = new THREE.DirectionalLight(0xffffff, 1.8);
+    const keyLight = new THREE.DirectionalLight(0xffffff, SETTINGS.sunIntensity);
     keyLight.position.set(5, 10, 7);
     scene.add(keyLight);
+
+    const rimLight = new THREE.DirectionalLight(0xddeeff, SETTINGS.rimIntensity);
+    rimLight.position.set(-5, 3, -5);
+    scene.add(rimLight);
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
 
     const dracoLoader = new DRACOLoader();
-    dracoLoader.setDecoderPath('https://unpkg.com');
+    dracoLoader.setDecoderPath('https://jsdelivr.net');
 
     const loader = new GLTFLoader();
     loader.setDRACOLoader(dracoLoader);
@@ -58,47 +80,50 @@
     const clock = new THREE.Clock();
     let mixer;
 
-    fetch(MODEL_URL)
-      .then(function(res) {
-        if (!res.ok) throw new Error('HTTP ' + res.status + ' — File not found at ' + MODEL_URL);
-        return res.arrayBuffer();
-      })
-      .then(function(buffer) {
-        if (buffer.byteLength < 500) {
-          throw new Error('File is ' + buffer.byteLength + ' bytes (Git LFS pointer — re-upload file directly via GitHub website)');
+    statusBox.textContent = 'Loading 3D model...';
+
+    loader.load(
+      MODEL_URL,
+      (gltf) => {
+        statusBox.style.display = 'none';
+        const model = gltf.scene;
+
+        if (SETTINGS.overrideShading) {
+          model.traverse((child) => {
+            if (child.isMesh && child.material) {
+              child.material.roughness = SETTINGS.roughness;
+              child.material.metalness = SETTINGS.metalness;
+            }
+          });
         }
-        statusBox.textContent = 'Parsing ' + (buffer.byteLength / 1048576).toFixed(1) + ' MB model...';
 
-        loader.parse(buffer, '', function(gltf) {
-          statusBox.style.display = 'none';
-          const model = gltf.scene;
+        const box = new THREE.Box3().setFromObject(model);
+        const center = box.getCenter(new THREE.Vector3());
+        const size = box.getSize(new THREE.Vector3()).length();
+        if (size > 0) {
+          model.position.sub(center);
+          model.scale.setScalar(2.5 / size);
+        }
+        scene.add(model);
 
-          const box = new THREE.Box3().setFromObject(model);
-          const center = box.getCenter(new THREE.Vector3());
-          const size = box.getSize(new THREE.Vector3()).length();
-          if (size > 0) {
-            model.position.sub(center);
-            model.scale.setScalar(2.5 / size);
-          }
-          scene.add(model);
-
-          if (gltf.animations && gltf.animations.length > 0) {
-            mixer = new THREE.AnimationMixer(model);
-            gltf.animations.forEach(function(clip) {
-              mixer.clipAction(clip).play();
-            });
-          }
-        }, function(parseErr) {
-          statusBox.style.color = '#ff6666';
-          statusBox.textContent = '3D Parse Error: ' + parseErr.message;
-        });
-      })
-      .catch(function(err) {
+        if (gltf.animations && gltf.animations.length > 0) {
+          mixer = new THREE.AnimationMixer(model);
+          gltf.animations.forEach((clip) => mixer.clipAction(clip).play());
+        }
+      },
+      (progress) => {
+        if (progress.total > 0) {
+          const pct = Math.round((progress.loaded / progress.total) * 100);
+          statusBox.textContent = `Loading: ${pct}%`;
+        }
+      },
+      (error) => {
         statusBox.style.color = '#ff6666';
-        statusBox.textContent = err.message;
-      });
+        statusBox.textContent = 'Error: ' + error.message;
+      }
+    );
 
-    window.addEventListener('resize', function() {
+    window.addEventListener('resize', () => {
       camera.aspect = window.innerWidth / window.innerHeight;
       camera.updateProjectionMatrix();
       renderer.setSize(window.innerWidth, window.innerHeight);
