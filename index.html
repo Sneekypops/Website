@@ -29,6 +29,18 @@
     const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 100);
     camera.position.set(0, 1.5, 4);
 
+     // Check that the spelling/capitalization matches your GitHub folders exactly!
+    const MODEL_URL = './3DAsssets/BTN/PC_T_DashMoves_TestWeb.glb';
+
+    window.addEventListener('error', function(e) {
+      statusBox.style.color = '#ff6666';
+      statusBox.textContent = 'Crash: ' + e.message;
+    });
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 100);
+    camera.position.set(0, 1.5, 4);
+
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     renderer.setSize(window.innerWidth, window.innerHeight);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -43,7 +55,7 @@
     keyLight.position.set(5, 10, 7);
     scene.add(keyLight);
 
-    const controls = new THREE.OrbitControls(camera, renderer.domElement);
+    const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
 
     const dracoLoader = new DRACOLoader();
@@ -55,45 +67,47 @@
     const clock = new THREE.Clock();
     let mixer;
 
-    loader.load(
-      MODEL_URL,
-      function(gltf) {
-        statusBox.style.display = 'none';
-        const model = gltf.scene;
+    // First verify the file exists and isn't a 130-byte Git LFS pointer
+    fetch(MODEL_URL)
+      .then(function(res) {
+        if (!res.ok) throw new Error('HTTP ' + res.status + ' (Check folder/file spelling)');
+        return res.arrayBuffer();
+      })
+      .then(function(buffer) {
+        if (buffer.byteLength < 500) {
+          throw new Error('File is only ' + buffer.byteLength + ' bytes (Git LFS pointer — upload directly via GitHub web)');
+        }
+        statusBox.textContent = 'Parsing ' + (buffer.byteLength / 1048576).toFixed(1) + ' MB model...';
 
-        const box = new THREE.Box3().setFromObject(model);
-        const center = box.getCenter(new THREE.Vector3());
-        const size = box.getSize(new THREE.Vector3()).length();
-        if (size > 0) {
-          model.position.sub(center);
-          model.scale.setScalar(2.5 / size);
-        }
-        scene.add(model);
+        loader.parse(buffer, '', function(gltf) {
+          statusBox.style.display = 'none';
+          const model = gltf.scene;
 
-        if (gltf.animations && gltf.animations.length > 0) {
-          mixer = new THREE.AnimationMixer(model);
-          gltf.animations.forEach(function(clip) {
-            mixer.clipAction(clip).play();
-          });
-        }
-      },
-      function(progress) {
-        if (progress.total > 0) {
-          const pct = Math.round((progress.loaded / progress.total) * 100);
-          statusBox.textContent = 'Loading: ' + pct + '%';
-        }
-      },
-      function(error) {
+          const box = new THREE.Box3().setFromObject(model);
+          const center = box.getCenter(new THREE.Vector3());
+          const size = box.getSize(new THREE.Vector3()).length();
+          if (size > 0) {
+            model.position.sub(center);
+            model.scale.setScalar(2.5 / size);
+          }
+          scene.add(model);
+
+          if (gltf.animations && gltf.animations.length > 0) {
+            mixer = new THREE.AnimationMixer(model);
+            gltf.animations.forEach(function(clip) {
+              mixer.clipAction(clip).play();
+            });
+          }
+        }, function(parseErr) {
+          statusBox.style.color = '#ff6666';
+          statusBox.textContent = '3D Parse Error: ' + parseErr.message;
+        });
+      })
+      .catch(function(err) {
         statusBox.style.color = '#ff6666';
-        statusBox.textContent = 'Error loading GLB: ' + error.message;
-      }
-    );
+        statusBox.textContent = err.message;
+      });
 
-    window.addEventListener('resize', function() {
-      camera.aspect = window.innerWidth / window.innerHeight;
-      camera.updateProjectionMatrix();
-      renderer.setSize(window.innerWidth, window.innerHeight);
-    });
 
     function animate() {
       requestAnimationFrame(animate);
