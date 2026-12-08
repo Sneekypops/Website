@@ -21,20 +21,23 @@
     import { GLTFLoader } from './GLTFLoader.js';
 
     // ==========================================
-    // RENDER, ANIMATION & CAMERA SPECIFICATIONS
+    // RENDER, ANIMATION & DEF_ROOT CAMERA RIG
     // ==========================================
     const MODEL_URL         = './3DAsssets/BTN/PC_T_DashMoves_TestWeb.glb';
-    const TARGET_FPS        = 30;    // Stepped character animation frame rate
-    const BACKFACE_CULL     = true;  // true = FrontSide culling, false = DoubleSide
-    const ALPHA_CUTOUT      = 0.5;   // Crisp alpha cutout threshold (set 0 to disable)
-    const TRACK_CHARACTER   = true;  // Follows character movement dynamically
-    const CAMERA_SMOOTHNESS = 10.0;  // Higher = tighter follow (15), Lower = floatier/smoother (6)
+    const ROOT_BONE_NAME    = 'DEF_Root'; // Bone the camera tracks
+    const TARGET_FPS        = 30;         // Stepped character animation frame rate
+    const BACKFACE_CULL     = true;       // true = FrontSide culling, false = DoubleSide
+    const ALPHA_CUTOUT      = 0.5;        // Crisp alpha cutout threshold (set 0 to disable)
+    const CAMERA_DISTANCE   = 4.0;        // 4 meters away from DEF_Root
+    const CAMERA_ANGLE_DEG  = -45;        // -45 = 3/4 character's right side (-90 = pure right profile)
+    const TARGET_HEIGHT     = 0.7;        // Aim 0.7 meters above DEF_Root
+    const CAMERA_HEIGHT     = 1.1;        // Default camera height
+    const CAMERA_SMOOTHNESS = 12.0;       // Smooth glide speed (higher = tighter lock)
     // ==========================================
 
-    // 1. Scene & Camera
+    // 1. Scene & Camera (1 unit = 1 meter)
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 100);
-    camera.position.set(0, 1.5, 4);
 
     // 2. Renderer (Pure flat sRGB output)
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
@@ -46,18 +49,18 @@
     // 3. Mouse & Touch Controls
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
+    controls.target.set(0, TARGET_HEIGHT, 0);
 
-    // 4. Load Model, Apply Flat Materials, Backface Culling & Animation
+    // 4. Load Model, Find DEF_Root & Setup Flat Materials
     const stepInterval = 1 / TARGET_FPS;
     let lastTime = performance.now();
     let timeAccumulator = 0;
     let mixer;
-    let loadedModel = null;
+    let rootBone = null;
 
-    // Tracking vectors: desiredAnchor updates at 30 FPS; smoothedAnchor glides every frame
-    const trackingBox    = new THREE.Box3();
-    const desiredAnchor  = new THREE.Vector3();
-    const smoothedAnchor = new THREE.Vector3();
+    // Tracking vectors (zero per-frame allocation)
+    const desiredTarget  = new THREE.Vector3(0, TARGET_HEIGHT, 0);
+    const smoothedTarget = new THREE.Vector3(0, TARGET_HEIGHT, 0);
     const frameStepDelta = new THREE.Vector3();
 
     const loader = new GLTFLoader();
@@ -65,6 +68,10 @@
       const model = gltf.scene;
 
       model.traverse((child) => {
+        if (child.name === ROOT_BONE_NAME) {
+          rootBone = child;
+        }
+
         if (child.isMesh && child.material) {
           if (child.isSkinnedMesh) {
             child.frustumCulled = false;
@@ -94,16 +101,12 @@
         }
       });
 
-      // Initial center and scale
-      const box = new THREE.Box3().setFromObject(model);
-      const center = box.getCenter(new THREE.Vector3());
-      const size = box.getSize(new THREE.Vector3()).length();
-      if (size > 0) {
-        model.position.sub(center);
-        model.scale.setScalar(2.5 / size);
+      if (!rootBone) {
+        rootBone = model.getObjectByName(ROOT_BONE_NAME) || model;
       }
+
+      // Keep true 1:1 meter scale
       scene.add(model);
-      loadedModel = model;
 
       // Play all baked animations
       if (gltf.animations && gltf.animations.length > 0) {
@@ -114,13 +117,19 @@
         mixer.update(0);
       }
 
-      // Initialize both anchors at Frame 0 center
+      // Snap camera & target to Frame 0 DEF_Root position + 3/4 right-side angle
       model.updateMatrixWorld(true);
-      trackingBox.setFromObject(model);
-      trackingBox.getCenter(desiredAnchor);
-      smoothedAnchor.copy(desiredAnchor);
+      rootBone.getWorldPosition(desiredTarget);
+      desiredTarget.y += TARGET_HEIGHT;
+      smoothedTarget.copy(desiredTarget);
 
-      controls.target.copy(smoothedAnchor);
+      const angleRad = THREE.MathUtils.degToRad(CAMERA_ANGLE_DEG);
+      controls.target.copy(smoothedTarget);
+      camera.position.set(
+        smoothedTarget.x + Math.sin(angleRad) * CAMERA_DISTANCE,
+        smoothedTarget.y + (CAMERA_HEIGHT - TARGET_HEIGHT),
+        smoothedTarget.z + Math.cos(angleRad) * CAMERA_DISTANCE
+      );
       controls.update();
     });
 
@@ -131,14 +140,14 @@
       renderer.setSize(window.innerWidth, window.innerHeight);
     });
 
-    // 6. Stepped 30 FPS Character + Smooth Full-Framerate Camera Follow
+    // 6. Stepped 30 FPS Character + Smooth DEF_Root Camera Follow
     function animate(now) {
       requestAnimationFrame(animate);
 
       const delta = Math.min((now - lastTime) / 1000, 0.1);
       lastTime = now;
 
-      if (mixer && loadedModel) {
+      if (mixer && rootBone) {
         timeAccumulator += delta;
         let stepped = false;
 
@@ -148,22 +157,18 @@
           stepped = true;
         }
 
-        // Sample the character's new world position on the 30 FPS step
-        if (stepped && TRACK_CHARACTER) {
-          loadedModel.updateMatrixWorld(true);
-          trackingBox.setFromObject(loadedModel);
-          trackingBox.getCenter(desiredAnchor);
+        if (stepped) {
+          rootBone.updateWorldMatrix(true, false);
+          rootBone.getWorldPosition(desiredTarget);
+          desiredTarget.y += TARGET_HEIGHT;
         }
 
-        // Smoothly glide the camera toward desiredAnchor on EVERY render frame (60Hz/120Hz+)
-        if (TRACK_CHARACTER) {
-          const smoothFactor = 1 - Math.exp(-CAMERA_SMOOTHNESS * delta);
-          frameStepDelta.subVectors(desiredAnchor, smoothedAnchor).multiplyScalar(smoothFactor);
+        const smoothFactor = 1 - Math.exp(-CAMERA_SMOOTHNESS * delta);
+        frameStepDelta.subVectors(desiredTarget, smoothedTarget).multiplyScalar(smoothFactor);
 
-          smoothedAnchor.add(frameStepDelta);
-          controls.target.add(frameStepDelta);
-          camera.position.add(frameStepDelta);
-        }
+        smoothedTarget.add(frameStepDelta);
+        controls.target.add(frameStepDelta);
+        camera.position.add(frameStepDelta);
       }
 
       controls.update();
