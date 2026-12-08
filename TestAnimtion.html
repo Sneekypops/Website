@@ -2,7 +2,7 @@
 <html>
 <head>
   <style>
-    body { margin: 0; overflow: hidden; background: #1a1a2e; font-family: sans-serif; }
+    body { margin: 0; overflow: hidden; background: transparent; font-family: sans-serif; }
     canvas { display: block; width: 100vw; height: 100vh; }
     #status {
       position: absolute; top: 10px; left: 10px; z-index: 10;
@@ -10,47 +10,116 @@
       padding: 8px 12px; border-radius: 6px; font-size: 13px;
     }
   </style>
-  <!-- Using Cloudflare CDN instead of unpkg -->
-  <script src="https://cloudflare.com"></script>
+  <!-- Classic Three.js scripts (works in all Wix sandboxes without type="module") -->
+  <script src="https://unpkg.com"></script>
+  <script src="https://unpkg.com"></script>
+  <script src="https://unpkg.com"></script>
+  <script src="https://unpkg.com"></script>
+  <script src="https://unpkg.com"></script>
 </head>
 <body>
-  <div id="status">Testing Three.js...</div>
+  <div id="status">1. HTML Box Loaded...</div>
 
   <script>
     const statusBox = document.getElementById('status');
 
+    window.addEventListener('error', function(e) {
+      statusBox.style.color = '#ff6666';
+      statusBox.textContent = 'Error: ' + e.message;
+    });
+
     if (typeof THREE === 'undefined') {
       statusBox.style.color = '#ff6666';
-      statusBox.textContent = 'Blocked: CDN script still blocked in this view.';
+      statusBox.textContent = 'Error: Wix blocked external scripts.';
     } else {
-      statusBox.textContent = 'Success! Three.js is running (drag cube to spin).';
+      statusBox.textContent = '2. Three.js Engine Ready...';
 
-      // 1. Create Scene, Camera & Renderer
+      const GITHUB_USER = 'Sneekypops';
+      const REPO_NAME   = 'Website';
+      const VERSION     = '6febfcfa52e9e0801db7cee840c3934e204d0108';
+      const FILE_PATH   = '3DAsssets/BTN/PC_T_DashMoves_TestWeb.glb';
+      const MODEL_URL   = 'https://jsdelivr.net' + GITHUB_USER + '/' + REPO_NAME + '@' + VERSION + '/' + FILE_PATH;
+
+      // 1. Scene & Camera
       const scene = new THREE.Scene();
       const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 100);
-      camera.position.z = 4;
+      camera.position.set(0, 1.5, 4);
 
-      const renderer = new THREE.WebGLRenderer({ antialias: true });
+      // 2. Renderer
+      const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
       renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.outputEncoding = THREE.sRGBEncoding;
       document.body.appendChild(renderer.domElement);
 
-      // 2. Add Lighting
-      const light = new THREE.DirectionalLight(0xffffff, 1.5);
-      light.position.set(3, 5, 4);
-      scene.add(light);
-      scene.add(new THREE.AmbientLight(0x404040));
+      // 3. Lighting
+      const pmremGenerator = new THREE.PMREMGenerator(renderer);
+      scene.environment = pmremGenerator.fromScene(new THREE.RoomEnvironment(), 0.04).texture;
+      const keyLight = new THREE.DirectionalLight(0xffffff, 1.8);
+      keyLight.position.set(5, 10, 7);
+      scene.add(keyLight);
 
-      // 3. Create Sample 3D Cube
-      const geometry = new THREE.BoxGeometry(1.5, 1.5, 1.5);
-      const material = new THREE.MeshStandardMaterial({ color: 0x00ffcc, roughness: 0.3, metalness: 0.2 });
-      const cube = new THREE.Mesh(geometry, material);
-      scene.add(cube);
+      const controls = new THREE.OrbitControls(camera, renderer.domElement);
+      controls.enableDamping = true;
 
-      // 4. Spin Animation Loop
+      // 4. Load Model (with Draco support)
+      const dracoLoader = new THREE.DRACOLoader();
+      dracoLoader.setDecoderPath('https://unpkg.com');
+
+      const loader = new THREE.GLTFLoader();
+      loader.setDRACOLoader(dracoLoader);
+
+      statusBox.textContent = '3. Downloading 3D model...';
+
+      const clock = new THREE.Clock();
+      let mixer;
+
+      loader.load(
+        MODEL_URL,
+        function(gltf) {
+          statusBox.style.display = 'none'; // Hide status box once loaded
+          const model = gltf.scene;
+
+          const box = new THREE.Box3().setFromObject(model);
+          const center = box.getCenter(new THREE.Vector3());
+          const size = box.getSize(new THREE.Vector3()).length();
+          if (size > 0) {
+            model.position.sub(center);
+            model.scale.setScalar(2.5 / size);
+          }
+          scene.add(model);
+
+          if (gltf.animations && gltf.animations.length > 0) {
+            mixer = new THREE.AnimationMixer(model);
+            gltf.animations.forEach(function(clip) {
+              mixer.clipAction(clip).play();
+            });
+          }
+        },
+        function(progress) {
+          if (progress.total > 0) {
+            const pct = Math.round((progress.loaded / progress.total) * 100);
+            statusBox.textContent = '3. Downloading: ' + pct + '%';
+          }
+        },
+        function(error) {
+          statusBox.style.color = '#ff6666';
+          statusBox.textContent = 'Download Failed: ' + (error.message || 'Check file path & Public repo status');
+        }
+      );
+
+      window.addEventListener('resize', function() {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+      });
+
       function animate() {
         requestAnimationFrame(animate);
-        cube.rotation.x += 0.01;
-        cube.rotation.y += 0.015;
+        const delta = clock.getDelta();
+        if (mixer) mixer.update(delta);
+        controls.update();
         renderer.render(scene, camera);
       }
       animate();
