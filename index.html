@@ -23,16 +23,16 @@
     // ==========================================
     // RENDER, ANIMATION & DEF_ROOT CAMERA RIG
     // ==========================================
-    const MODEL_URL         = './3DAsssets/BTN/PC_T_DashMoves_TestWeb.glb';
-    const ROOT_BONE_NAME    = 'DEF_Root'; // Bone the camera tracks
-    const TARGET_FPS        = 30;         // Stepped character animation frame rate
-    const BACKFACE_CULL     = true;       // true = FrontSide culling, false = DoubleSide
-    const ALPHA_CUTOUT      = 0.5;        // Crisp alpha cutout threshold (set 0 to disable)
-    const CAMERA_DISTANCE   = 4.0;        // 4 meters away from DEF_Root
-    const CAMERA_ANGLE_DEG  = -45;        // -45 = 3/4 character's right side (-90 = pure right profile)
-    const TARGET_HEIGHT     = 0.7;        // Aim 0.7 meters above DEF_Root
-    const CAMERA_HEIGHT     = 1.1;        // Default camera height
-    const CAMERA_SMOOTHNESS = 12.0;       // Smooth glide speed (higher = tighter lock)
+    const MODEL_URL        = './3DAsssets/BTN/PC_T_DashMoves_TestWeb.glb';
+    const ROOT_BONE_NAME   = 'DEF_Root'; // Bone the camera tracks
+    const TARGET_FPS       = 30;         // Stepped character animation frame rate
+    const BACKFACE_CULL    = true;       // true = FrontSide culling, false = DoubleSide
+    const ALPHA_CUTOUT     = 0.5;        // Crisp alpha cutout threshold (set 0 to disable)
+    const CAMERA_DISTANCE  = 4.0;        // 4 meters away from DEF_Root
+    const CAMERA_ANGLE_DEG = -45;        // -45 = 3/4 character's right side
+    const TARGET_HEIGHT    = 0.7;        // Aim 0.7 meters above DEF_Root
+    const CAMERA_HEIGHT    = 1.1;        // Default camera height
+    const SMOOTH_TIME      = 0.28;       // Seconds to catch up (0.15 = snappy, 0.35 = ultra-silky)
     // ==========================================
 
     // 1. Scene & Camera (1 unit = 1 meter)
@@ -49,18 +49,45 @@
     // 3. Mouse & Touch Controls
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
+    controls.dampingFactor = 0.04; // Extra-smooth mouse orbit damping
     controls.target.set(0, TARGET_HEIGHT, 0);
 
-    // 4. Load Model, Find DEF_Root & Setup Flat Materials
+    // 4. Critically Damped Spring Helper (eliminates sudden dash jerks)
+    function smoothDampVec3(current, target, velocity, smoothTime, deltaTime) {
+      const clampedSmooth = Math.max(0.0001, smoothTime);
+      const omega = 2.0 / clampedSmooth;
+      const x = omega * deltaTime;
+      const exp = 1.0 / (1.0 + x + 0.48 * x * x + 0.235 * x * x * x);
+
+      const changeX = current.x - target.x;
+      const changeY = current.y - target.y;
+      const changeZ = current.z - target.z;
+
+      const tempX = (velocity.x + omega * changeX) * deltaTime;
+      const tempY = (velocity.y + omega * changeY) * deltaTime;
+      const tempZ = (velocity.z + omega * changeZ) * deltaTime;
+
+      velocity.x = (velocity.x - omega * tempX) * exp;
+      velocity.y = (velocity.y - omega * tempY) * exp;
+      velocity.z = (velocity.z - omega * tempZ) * exp;
+
+      current.x = target.x + (changeX + tempX) * exp;
+      current.y = target.y + (changeY + tempY) * exp;
+      current.z = target.z + (changeZ + tempZ) * exp;
+    }
+
+    // 5. Load Model, Find DEF_Root & Setup Flat Materials
     const stepInterval = 1 / TARGET_FPS;
     let lastTime = performance.now();
     let timeAccumulator = 0;
     let mixer;
     let rootBone = null;
 
-    // Tracking vectors (zero per-frame allocation)
+    // Tracking vectors
     const desiredTarget  = new THREE.Vector3(0, TARGET_HEIGHT, 0);
     const smoothedTarget = new THREE.Vector3(0, TARGET_HEIGHT, 0);
+    const prevSmoothed   = new THREE.Vector3(0, TARGET_HEIGHT, 0);
+    const springVelocity = new THREE.Vector3(0, 0, 0);
     const frameStepDelta = new THREE.Vector3();
 
     const loader = new GLTFLoader();
@@ -105,10 +132,8 @@
         rootBone = model.getObjectByName(ROOT_BONE_NAME) || model;
       }
 
-      // Keep true 1:1 meter scale
       scene.add(model);
 
-      // Play all baked animations
       if (gltf.animations && gltf.animations.length > 0) {
         mixer = new THREE.AnimationMixer(model);
         gltf.animations.forEach((clip) => {
@@ -122,6 +147,7 @@
       rootBone.getWorldPosition(desiredTarget);
       desiredTarget.y += TARGET_HEIGHT;
       smoothedTarget.copy(desiredTarget);
+      prevSmoothed.copy(desiredTarget);
 
       const angleRad = THREE.MathUtils.degToRad(CAMERA_ANGLE_DEG);
       controls.target.copy(smoothedTarget);
@@ -133,14 +159,14 @@
       controls.update();
     });
 
-    // 5. Responsive Resize
+    // 6. Responsive Resize
     window.addEventListener('resize', () => {
       camera.aspect = window.innerWidth / window.innerHeight;
       camera.updateProjectionMatrix();
       renderer.setSize(window.innerWidth, window.innerHeight);
     });
 
-    // 6. Stepped 30 FPS Character + Smooth DEF_Root Camera Follow
+    // 7. Stepped 30 FPS Character + Critically Damped Spring Camera Follow
     function animate(now) {
       requestAnimationFrame(animate);
 
@@ -163,10 +189,11 @@
           desiredTarget.y += TARGET_HEIGHT;
         }
 
-        const smoothFactor = 1 - Math.exp(-CAMERA_SMOOTHNESS * delta);
-        frameStepDelta.subVectors(desiredTarget, smoothedTarget).multiplyScalar(smoothFactor);
+        // Critically damped spring eases into and out of fast dash bursts
+        prevSmoothed.copy(smoothedTarget);
+        smoothDampVec3(smoothedTarget, desiredTarget, springVelocity, SMOOTH_TIME, delta);
 
-        smoothedTarget.add(frameStepDelta);
+        frameStepDelta.subVectors(smoothedTarget, prevSmoothed);
         controls.target.add(frameStepDelta);
         camera.position.add(frameStepDelta);
       }
