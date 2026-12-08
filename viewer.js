@@ -61,10 +61,10 @@ const btnPlay = $('play'), scrub = $('scrub'), lbl = $('lbl'), step = 1 / FPS;
 let last = performance.now(), acc = 0, playing = !SCROLL_MODE, frame = 0, total = 1, mixer = null, actions = [], rootBone = null, loadedModel = null;
 
 function syncPlay() {
-  const img = btnPlay.querySelector('img');
-  if (img) { img.src = playing ? './fonts/pause.png' : './fonts/play.png'; img.alt = playing ? '❚❚' : '▶'; }
-  else btnPlay.textContent = playing ? '❚❚' : '▶';
+    $('ico-pause').style.display = playing ? 'block' : 'none';
+    $('ico-play').style.display = playing ? 'none' : 'block';
 }
+
 
 new GLTFLoader().load(MODEL_URL, (gltf) => {
   const model = gltf.scene; loadedModel = model;

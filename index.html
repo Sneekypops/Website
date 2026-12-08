@@ -7,13 +7,16 @@
 </head>
 <body>
     <div id="ui">
-        <button id="prev"><img src="./fonts/prev.png" alt="◀" onerror="this.replaceWith(this.alt)"></button>
-        <button id="play"><img src="./fonts/pause.png" alt="❚❚" onerror="this.replaceWith(this.alt)"></button>
-        <button id="next"><img src="./fonts/next.png" alt="▶" onerror="this.replaceWith(this.alt)"></button>
+        <button id="prev"><img src="./icons/prev.png" alt="◀"></button>
+        <button id="play">
+            <img id="ico-pause" src="./icons/pause.png" alt="❚❚">
+            <img id="ico-play" src="./icons/play.png" alt="▶" style="display:none;">
+        </button>
+        <button id="next"><img src="./icons/next.png" alt="▶"></button>
         <input id="scrub" type="range" min="0" max="1" step="1" value="0">
         <span id="lbl">0 / 0</span>
-        <button id="zout"><img src="./fonts/zoom-out.png" alt="−" onerror="this.replaceWith(this.alt)"></button>
-        <button id="zin"><img src="./fonts/zoom-in.png" alt="+" onerror="this.replaceWith(this.alt)"></button>
+        <button id="zout"><img src="./icons/zoom-out.png" alt="−"></button>
+        <button id="zin"><img src="./icons/zoom-in.png" alt="+"></button>
     </div>
 
     <div id="editor">
