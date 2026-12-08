@@ -1,207 +1,153 @@
 <!DOCTYPE html>
 <html>
 <head>
-  <link rel="icon" href="data:,">
-  <style>
-    body { margin: 0; overflow: hidden; background: transparent; font-family: sans-serif; }
-    canvas { display: block; width: 100vw; height: 100vh; }
-  </style>
-  <script type="importmap">
-    {
-      "imports": {
-        "three": "./three.module.js"
-      }
-    }
-  </script>
+<link rel="icon" href="data:,">
+<style>
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: transparent; font-family: sans-serif; user-select: none; }
+  canvas { display: block; width: 100vw; height: 100vh; touch-action: none; cursor: grab; }
+  canvas:active { cursor: grabbing; }
+  #ui { position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%); z-index: 20; display: flex; align-items: center; gap: 8px; background: rgba(18,18,22,0.85); padding: 7px 14px; border-radius: 99px; border: 1px solid rgba(255,255,255,0.15); color: #fff; font-size: 12px; }
+  #ui button { background: rgba(255,255,255,0.14); color: #fff; border: none; border-radius: 6px; padding: 5px 10px; font-weight: 600; cursor: pointer; }
+  #ui button:hover { background: rgba(255,255,255,0.28); }
+  #scrub { width: 130px; accent-color: #00ffcc; cursor: pointer; }
+  #lbl { min-width: 72px; text-align: center; font-variant-numeric: tabular-nums; color: #cbd5e1; }
+</style>
+<script type="importmap">{ "imports": { "three": "./three.module.js" } }</script>
 </head>
 <body>
-  <script type="module">
-    import * as THREE from './three.module.js';
-    import { OrbitControls } from './OrbitControls.js';
-    import { GLTFLoader } from './GLTFLoader.js';
+<div id="ui">
+  <button id="prev">&#9664;</button>
+  <button id="play">Pause</button>
+  <button id="next">&#9654;</button>
+  <input id="scrub" type="range" min="0" max="1" step="1" value="0">
+  <span id="lbl">0 / 0</span>
+  <button id="cam">Cam</button>
+</div>
+<script type="module">
+import * as THREE from './three.module.js';
+import { OrbitControls } from './OrbitControls.js';
+import { GLTFLoader } from './GLTFLoader.js';
 
-    // ==========================================
-    // RENDER, ANIMATION & DEF_ROOT CAMERA RIG
-    // ==========================================
-    const MODEL_URL        = './3DAsssets/BTN/PC_T_DashMoves_TestWeb.glb';
-    const ROOT_BONE_NAME   = 'DEF_Root'; // Bone the camera tracks
-    const TARGET_FPS       = 30;         // Stepped character animation frame rate
-    const BACKFACE_CULL    = true;       // true = FrontSide culling, false = DoubleSide
-    const ALPHA_CUTOUT     = 0.5;        // Crisp alpha cutout threshold (set 0 to disable)
-    const CAMERA_DISTANCE  = 4.0;        // 4 meters away from DEF_Root
-    const CAMERA_ANGLE_DEG = -45;        // -45 = 3/4 character's right side
-    const TARGET_HEIGHT    = 0.7;        // Aim 0.7 meters above DEF_Root
-    const CAMERA_HEIGHT    = 1.1;        // Default camera height
-    const SMOOTH_TIME      = 0.28;       // Seconds to catch up (0.15 = snappy, 0.35 = ultra-silky)
-    // ==========================================
+const MODEL_URL = './3DAsssets/BTN/PC_T_DashMoves_TestWeb.glb';
+const ROOT_NAME = 'DEF_Root';
+const FPS = 30, DIST = 4.0, ANGLE = -45, AIM_Y = 0.7, CAM_Y = 1.1;
 
-    // 1. Scene & Camera (1 unit = 1 meter)
-    const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 100);
+const scene = new THREE.Scene();
+const defCam = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.1, 100);
+let activeCam = defCam, bakedCam = null, usingBaked = false;
 
-    // 2. Renderer (Pure flat sRGB output)
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-    renderer.setSize(window.innerWidth, window.innerHeight);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    renderer.outputColorSpace = THREE.SRGBColorSpace;
-    document.body.appendChild(renderer.domElement);
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+document.body.appendChild(renderer.domElement);
 
-    // 3. Mouse & Touch Controls
-    const controls = new OrbitControls(camera, renderer.domElement);
-    controls.enableDamping = true;
-    controls.dampingFactor = 0.04; // Extra-smooth mouse orbit damping
-    controls.target.set(0, TARGET_HEIGHT, 0);
+const controls = new OrbitControls(defCam, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.05;
+controls.enableZoom = false; // Keeps Wix page scroll working
 
-    // 4. Critically Damped Spring Helper (eliminates sudden dash jerks)
-    function smoothDampVec3(current, target, velocity, smoothTime, deltaTime) {
-      const clampedSmooth = Math.max(0.0001, smoothTime);
-      const omega = 2.0 / clampedSmooth;
-      const x = omega * deltaTime;
-      const exp = 1.0 / (1.0 + x + 0.48 * x * x + 0.235 * x * x * x);
+// Hand control to OrbitControls if user drags while viewing baked camera
+renderer.domElement.addEventListener('pointerdown', (e) => {
+  e.stopPropagation();
+  if (usingBaked && bakedCam) {
+    bakedCam.getWorldPosition(defCam.position);
+    bakedCam.getWorldQuaternion(defCam.quaternion);
+    defCam.fov = bakedCam.fov || 45;
+    defCam.updateProjectionMatrix();
+    if (rootBone) { rootBone.getWorldPosition(controls.target); controls.target.y += AIM_Y; }
+    usingBaked = false; activeCam = defCam; controls.enabled = true; controls.update();
+  }
+});
 
-      const changeX = current.x - target.x;
-      const changeY = current.y - target.y;
-      const changeZ = current.z - target.z;
+const btnPlay = document.getElementById('play'), btnPrev = document.getElementById('prev');
+const btnNext = document.getElementById('next'), btnCam = document.getElementById('cam');
+const scrub = document.getElementById('scrub'), lbl = document.getElementById('lbl');
 
-      const tempX = (velocity.x + omega * changeX) * deltaTime;
-      const tempY = (velocity.y + omega * changeY) * deltaTime;
-      const tempZ = (velocity.z + omega * changeZ) * deltaTime;
+const step = 1 / FPS;
+let last = performance.now(), acc = 0, playing = true, frame = 0, total = 1;
+let mixer = null, actions = [], rootBone = null;
 
-      velocity.x = (velocity.x - omega * tempX) * exp;
-      velocity.y = (velocity.y - omega * tempY) * exp;
-      velocity.z = (velocity.z - omega * tempZ) * exp;
-
-      current.x = target.x + (changeX + tempX) * exp;
-      current.y = target.y + (changeY + tempY) * exp;
-      current.z = target.z + (changeZ + tempZ) * exp;
-    }
-
-    // 5. Load Model, Find DEF_Root & Setup Flat Materials
-    const stepInterval = 1 / TARGET_FPS;
-    let lastTime = performance.now();
-    let timeAccumulator = 0;
-    let mixer;
-    let rootBone = null;
-
-    // Tracking vectors
-    const desiredTarget  = new THREE.Vector3(0, TARGET_HEIGHT, 0);
-    const smoothedTarget = new THREE.Vector3(0, TARGET_HEIGHT, 0);
-    const prevSmoothed   = new THREE.Vector3(0, TARGET_HEIGHT, 0);
-    const springVelocity = new THREE.Vector3(0, 0, 0);
-    const frameStepDelta = new THREE.Vector3();
-
-    const loader = new GLTFLoader();
-    loader.load(MODEL_URL, (gltf) => {
-      const model = gltf.scene;
-
-      model.traverse((child) => {
-        if (child.name === ROOT_BONE_NAME) {
-          rootBone = child;
-        }
-
-        if (child.isMesh && child.material) {
-          if (child.isSkinnedMesh) {
-            child.frustumCulled = false;
-          }
-
-          const oldMats = Array.isArray(child.material) ? child.material : [child.material];
-
-          const flatMats = oldMats.map((oldMat) => {
-            if (oldMat.map) {
-              oldMat.map.colorSpace = THREE.SRGBColorSpace;
-              oldMat.map.needsUpdate = true;
-            }
-
-            return new THREE.MeshBasicMaterial({
-              map: oldMat.map || null,
-              color: oldMat.color ? oldMat.color : 0xffffff,
-              vertexColors: oldMat.vertexColors || false,
-              side: BACKFACE_CULL ? THREE.FrontSide : THREE.DoubleSide,
-              transparent: false,
-              alphaTest: oldMat.map ? ALPHA_CUTOUT : 0,
-              depthWrite: true,
-              depthTest: true
-            });
-          });
-
-          child.material = Array.isArray(child.material) ? flatMats : flatMats[0];
-        }
-      });
-
-      if (!rootBone) {
-        rootBone = model.getObjectByName(ROOT_BONE_NAME) || model;
-      }
-
-      scene.add(model);
-
-      if (gltf.animations && gltf.animations.length > 0) {
-        mixer = new THREE.AnimationMixer(model);
-        gltf.animations.forEach((clip) => {
-          mixer.clipAction(clip).play();
+new GLTFLoader().load(MODEL_URL, (gltf) => {
+  const model = gltf.scene;
+  model.traverse((c) => {
+    if (c.name === ROOT_NAME) rootBone = c;
+    if (c.isMesh && c.material) {
+      if (c.isSkinnedMesh) c.frustumCulled = false;
+      const mats = (Array.isArray(c.material) ? c.material : [c.material]).map((m) => {
+        if (m.map) { m.map.colorSpace = THREE.SRGBColorSpace; m.map.needsUpdate = true; }
+        return new THREE.MeshBasicMaterial({
+          map: m.map || null, color: m.color || 0xffffff, vertexColors: m.vertexColors || false,
+          side: THREE.FrontSide, transparent: false, alphaTest: m.map ? 0.5 : 0
         });
-        mixer.update(0);
-      }
-
-      // Snap camera & target to Frame 0 DEF_Root position + 3/4 right-side angle
-      model.updateMatrixWorld(true);
-      rootBone.getWorldPosition(desiredTarget);
-      desiredTarget.y += TARGET_HEIGHT;
-      smoothedTarget.copy(desiredTarget);
-      prevSmoothed.copy(desiredTarget);
-
-      const angleRad = THREE.MathUtils.degToRad(CAMERA_ANGLE_DEG);
-      controls.target.copy(smoothedTarget);
-      camera.position.set(
-        smoothedTarget.x + Math.sin(angleRad) * CAMERA_DISTANCE,
-        smoothedTarget.y + (CAMERA_HEIGHT - TARGET_HEIGHT),
-        smoothedTarget.z + Math.cos(angleRad) * CAMERA_DISTANCE
-      );
-      controls.update();
-    });
-
-    // 6. Responsive Resize
-    window.addEventListener('resize', () => {
-      camera.aspect = window.innerWidth / window.innerHeight;
-      camera.updateProjectionMatrix();
-      renderer.setSize(window.innerWidth, window.innerHeight);
-    });
-
-    // 7. Stepped 30 FPS Character + Critically Damped Spring Camera Follow
-    function animate(now) {
-      requestAnimationFrame(animate);
-
-      const delta = Math.min((now - lastTime) / 1000, 0.1);
-      lastTime = now;
-
-      if (mixer && rootBone) {
-        timeAccumulator += delta;
-        let stepped = false;
-
-        while (timeAccumulator >= stepInterval) {
-          mixer.update(stepInterval);
-          timeAccumulator -= stepInterval;
-          stepped = true;
-        }
-
-        if (stepped) {
-          rootBone.updateWorldMatrix(true, false);
-          rootBone.getWorldPosition(desiredTarget);
-          desiredTarget.y += TARGET_HEIGHT;
-        }
-
-        // Critically damped spring eases into and out of fast dash bursts
-        prevSmoothed.copy(smoothedTarget);
-        smoothDampVec3(smoothedTarget, desiredTarget, springVelocity, SMOOTH_TIME, delta);
-
-        frameStepDelta.subVectors(smoothedTarget, prevSmoothed);
-        controls.target.add(frameStepDelta);
-        camera.position.add(frameStepDelta);
-      }
-
-      controls.update();
-      renderer.render(scene, camera);
+      });
+      c.material = Array.isArray(c.material) ? mats : mats[0];
     }
-    requestAnimationFrame(animate);
-  </script>
+  });
+  if (!rootBone) rootBone = model.getObjectByName(ROOT_NAME) || model;
+  scene.add(model);
+
+  if (gltf.animations?.length) {
+    mixer = new THREE.AnimationMixer(model);
+    const dur = Math.max(...gltf.animations.map((a) => a.duration));
+    total = Math.max(1, Math.round(dur * FPS));
+    scrub.max = total - 1;
+    actions = gltf.animations.map((clip) => { const a = mixer.clipAction(clip); a.play(); return a; });
+  }
+  if (gltf.cameras?.length) {
+    bakedCam = gltf.cameras[0];
+    bakedCam.aspect = innerWidth / innerHeight;
+    bakedCam.updateProjectionMatrix();
+  }
+  resetCam();
+  setFrame(0);
+});
+
+function resetCam() {
+  if (bakedCam) {
+    usingBaked = true; activeCam = bakedCam; controls.enabled = false;
+  } else {
+    usingBaked = false; activeCam = defCam; controls.enabled = true;
+    const t = new THREE.Vector3(0, AIM_Y, 0);
+    if (rootBone) { rootBone.updateWorldMatrix(true, false); rootBone.getWorldPosition(t); t.y += AIM_Y; }
+    const rad = THREE.MathUtils.degToRad(ANGLE);
+    controls.target.copy(t);
+    defCam.position.set(t.x + Math.sin(rad) * DIST, t.y + (CAM_Y - AIM_Y), t.z + Math.cos(rad) * DIST);
+    controls.update();
+  }
+}
+
+function setFrame(idx) {
+  if (!mixer || !actions.length) return;
+  frame = ((idx % total) + total) % total;
+  const t = frame * step;
+  actions.forEach((a) => { a.time = Math.min(t, a.getClip().duration - 0.0001); });
+  mixer.update(0);
+  scrub.value = frame;
+  lbl.textContent = `${frame + 1} / ${total}`;
+  if (!usingBaked && rootBone) {
+    const p = new THREE.Vector3();
+    rootBone.updateWorldMatrix(true, false); rootBone.getWorldPosition(p); p.y += AIM_Y;
+    const d = p.sub(controls.target);
+    controls.target.add(d); defCam.position.add(d); controls.update();
+  }
+}
+
+btnPlay.onclick = () => { playing = !playing; btnPlay.textContent = playing ? 'Pause' : 'Play'; acc = 0; };
+btnPrev.onclick = () => { playing = false; btnPlay.textContent = 'Play'; setFrame(frame - 1); };
+btnNext.onclick = () => { playing = false; btnPlay.textContent = 'Play'; setFrame(frame + 1); };
+btnCam.onclick  = resetCam;
+scrub.oninput   = (e) => { playing = false; btnPlay.textContent = 'Play'; setFrame(+e.target.value); };
+onkeydown = (e) => { if (e.code === 'Space') { e.preventDefault(); btnPlay.click(); } else if (e.code === 'ArrowLeft') btnPrev.click(); else if (e.code === 'ArrowRight') btnNext.click(); };
+onresize  = () => { defCam.aspect = innerWidth / innerHeight; defCam.updateProjectionMatrix(); if (bakedCam) { bakedCam.aspect = innerWidth / innerHeight; bakedCam.updateProjectionMatrix(); } renderer.setSize(innerWidth, innerHeight); };
+
+(function loop(now) {
+  requestAnimationFrame(loop);
+  const dt = Math.min((now - last) / 1000, 0.1); last = now;
+  if (playing && mixer) { acc += dt; while (acc >= step) { setFrame(frame + 1); acc -= step; } }
+  if (controls.enabled) controls.update();
+  renderer.render(scene, activeCam);
+})(performance.now());
+</script>
 </body>
 </html>
