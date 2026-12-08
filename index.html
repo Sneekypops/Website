@@ -6,7 +6,7 @@
     canvas { display: block; width: 100vw; height: 100vh; }
     #status {
       position: absolute; top: 10px; left: 10px; z-index: 10;
-      background: rgba(0, 0, 0, 0.8); color: #00ffcc;
+      background: rgba(0, 0, 0, 0.85); color: #00ffcc;
       padding: 8px 12px; border-radius: 6px; font-size: 13px;
     }
   </style>
@@ -17,19 +17,10 @@
   <script src="https://unpkg.com"></script>
 </head>
 <body>
-  <div id="status">Loading 3D model...</div>
+  <div id="status">Checking file...</div>
 
   <script>
     const statusBox = document.getElementById('status');
-
-    // Direct relative path inside your Website repo (matches your exact folder spelling)
-    const MODEL_URL = './3DAsssets/BTN/PC_T_DashMoves_TestWeb.glb';
-
-    const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 100);
-    camera.position.set(0, 1.5, 4);
-
-     // Check that the spelling/capitalization matches your GitHub folders exactly!
     const MODEL_URL = './3DAsssets/BTN/PC_T_DashMoves_TestWeb.glb';
 
     window.addEventListener('error', function(e) {
@@ -67,15 +58,14 @@
     const clock = new THREE.Clock();
     let mixer;
 
-    // First verify the file exists and isn't a 130-byte Git LFS pointer
     fetch(MODEL_URL)
       .then(function(res) {
-        if (!res.ok) throw new Error('HTTP ' + res.status + ' (Check folder/file spelling)');
+        if (!res.ok) throw new Error('HTTP ' + res.status + ' — File not found at ' + MODEL_URL);
         return res.arrayBuffer();
       })
       .then(function(buffer) {
         if (buffer.byteLength < 500) {
-          throw new Error('File is only ' + buffer.byteLength + ' bytes (Git LFS pointer — upload directly via GitHub web)');
+          throw new Error('File is ' + buffer.byteLength + ' bytes (Git LFS pointer — re-upload file directly via GitHub website)');
         }
         statusBox.textContent = 'Parsing ' + (buffer.byteLength / 1048576).toFixed(1) + ' MB model...';
 
@@ -108,6 +98,11 @@
         statusBox.textContent = err.message;
       });
 
+    window.addEventListener('resize', function() {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
 
     function animate() {
       requestAnimationFrame(animate);
