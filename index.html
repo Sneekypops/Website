@@ -6,23 +6,40 @@
   html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #FFAA3B; font-family: sans-serif; user-select: none; }
   canvas { display: block; width: 100vw; height: 100vh; touch-action: none; cursor: grab; }
   canvas:active { cursor: grabbing; }
-  #ui { position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%); z-index: 20; display: flex; align-items: center; gap: 6px; background: rgba(18,18,22,0.85); padding: 7px 14px; border-radius: 99px; border: 1px solid rgba(255,255,255,0.15); color: #fff; font-size: 12px; }
-  #ui button { background: rgba(255,255,255,0.14); color: #fff; border: none; border-radius: 6px; padding: 5px 10px; font-weight: 600; cursor: pointer; }
-  #ui button:hover { background: rgba(255,255,255,0.28); }
-  #scrub { width: 120px; accent-color: #FFAA3B; cursor: pointer; }
-  #lbl { min-width: 68px; text-align: center; font-variant-numeric: tabular-nums; color: #cbd5e1; }
+
+  /* Custom Player Bar Styling */
+  #ui {
+    position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 20;
+    display: flex; align-items: center; gap: 8px;
+    background: rgba(18, 18, 22, 0.85); backdrop-filter: blur(6px);
+    padding: 8px 16px; border-radius: 99px;
+    border: 1px solid rgba(255, 255, 255, 0.15); color: #fff; font-size: 12px;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.3);
+  }
+  #ui button {
+    background: rgba(255, 255, 255, 0.12); color: #fff; border: none;
+    border-radius: 8px; width: 32px; height: 32px; padding: 0;
+    display: flex; align-items: center; justify-content: center;
+    cursor: pointer; transition: transform 0.1s, background 0.15s;
+  }
+  #ui button:hover { background: rgba(255, 255, 255, 0.25); transform: scale(1.06); }
+  #ui button:active { transform: scale(0.95); }
+  #ui button img { width: 18px; height: 18px; object-fit: contain; pointer-events: none; }
+
+  #scrub { width: 130px; accent-color: #FFAA3B; cursor: pointer; }
+  #lbl { min-width: 68px; text-align: center; font-variant-numeric: tabular-nums; color: #cbd5e1; font-weight: 600; }
 </style>
 <script type="importmap">{ "imports": { "three": "./three.module.js" } }</script>
 </head>
 <body>
 <div id="ui">
-  <button id="prev" title="Previous Frame">&#9664;</button>
-  <button id="play" title="Play / Pause">Pause</button>
-  <button id="next" title="Next Frame">&#9654;</button>
+  <button id="prev" title="Previous Frame"><img src="./icons/prev.png" alt="◀" onerror="this.replaceWith(this.alt)"></button>
+  <button id="play" title="Play / Pause"><img id="play-ico" src="./icons/pause.png" alt="❚❚" onerror="this.replaceWith(this.alt)"></button>
+  <button id="next" title="Next Frame"><img src="./icons/next.png" alt="▶" onerror="this.replaceWith(this.alt)"></button>
   <input id="scrub" type="range" min="0" max="1" step="1" value="0">
   <span id="lbl">0 / 0</span>
-  <button id="zout" title="Zoom Out">&minus;</button>
-  <button id="zin" title="Zoom In">+</button>
+  <button id="zout" title="Zoom Out"><img src="./icons/zoom-out.png" alt="−" onerror="this.replaceWith(this.alt)"></button>
+  <button id="zin" title="Zoom In"><img src="./icons/zoom-in.png" alt="+" onerror="this.replaceWith(this.alt)"></button>
 </div>
 <script type="module">
 import * as THREE from './three.module.js';
@@ -33,6 +50,10 @@ const MODEL_URL = './3DAsssets/BTN/PC_T_DashMoves_TestWeb.glb';
 const ROOT_NAME = 'DEF_Root';
 const FPS = 30, ANGLE = -45, AIM_Y = 0.7, CAM_Y = 1.1;
 const MIN_DIST = 1.5, MAX_DIST = 10.0;
+
+// Icon paths for Play / Pause state toggle
+const ICON_PLAY  = './icons/play.png';
+const ICON_PAUSE = './icons/pause.png';
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0xFFAA3B);
@@ -80,6 +101,16 @@ const scrub = document.getElementById('scrub'), lbl = document.getElementById('l
 const step = 1 / FPS;
 let last = performance.now(), acc = 0, playing = true, frame = 0, total = 1;
 let mixer = null, actions = [], rootBone = null;
+
+function updatePlayUI() {
+  const img = btnPlay.querySelector('img');
+  if (img) {
+    img.src = playing ? ICON_PAUSE : ICON_PLAY;
+    img.alt = playing ? '❚❚' : '▶';
+  } else {
+    btnPlay.textContent = playing ? '❚❚' : '▶';
+  }
+}
 
 new GLTFLoader().load(MODEL_URL, (gltf) => {
   const model = gltf.scene;
@@ -148,10 +179,10 @@ function zoomBy(deltaDist) {
 
 btnZin.onclick  = () => zoomBy(-0.8);
 btnZout.onclick = () => zoomBy(0.8);
-btnPlay.onclick = () => { playing = !playing; btnPlay.textContent = playing ? 'Pause' : 'Play'; acc = 0; };
-btnPrev.onclick = () => { playing = false; btnPlay.textContent = 'Play'; setFrame(frame - 1); };
-btnNext.onclick = () => { playing = false; btnPlay.textContent = 'Play'; setFrame(frame + 1); };
-scrub.oninput   = (e) => { playing = false; btnPlay.textContent = 'Play'; setFrame(+e.target.value); };
+btnPlay.onclick = () => { playing = !playing; updatePlayUI(); acc = 0; };
+btnPrev.onclick = () => { playing = false; updatePlayUI(); setFrame(frame - 1); };
+btnNext.onclick = () => { playing = false; updatePlayUI(); setFrame(frame + 1); };
+scrub.oninput   = (e) => { playing = false; updatePlayUI(); setFrame(+e.target.value); };
 onkeydown = (e) => {
   if (e.code === 'Space') { e.preventDefault(); btnPlay.click(); }
   else if (e.code === 'ArrowLeft') btnPrev.click();
