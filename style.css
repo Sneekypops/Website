@@ -113,18 +113,20 @@ canvas {
     }
 
 #lbl {
-    min-width: 112px;
+    width: 68px; /* Fixed width so buttons & scrubber never shift */
+    flex-shrink: 0; /* Prevents flex layout from squeezing or stretching it */
     height: 44px;
-    padding: 0 12px;
     display: flex;
     align-items: center;
     justify-content: center;
     font-variant-numeric: tabular-nums;
     font-weight: 800;
-    font-size: 26px; /* Boosted up from 20px */
+    font-size: 26px;
     color: #000000;
-    text-shadow: 0 3px 6px rgba(0, 0, 0, 0.35); /* Pure dark drop shadow only */
+    text-shadow: 0 3px 6px rgba(0, 0, 0, 0.35);
 }
+
+
 
 
 /* Visual Tuner (?edit=1) */

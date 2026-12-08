@@ -111,7 +111,7 @@ function setFrame(idx) {
   if (!mixer || !actions.length) return;
   frame = ((idx % total) + total) % total;
   actions.forEach((a) => { a.time = Math.min(frame * step, a.getClip().duration - 0.0001); });
-  mixer.update(0); scrub.value = frame; lbl.textContent = `${frame + 1} / ${total}`;
+  mixer.update(0); scrub.value = frame;   lbl.textContent = String(frame + 1).padStart(3, '0');
   if (!usingBaked && rootBone) {
     const p = new THREE.Vector3(); rootBone.updateWorldMatrix(true, false); rootBone.getWorldPosition(p); p.y += AIM_Y;
     const d = p.sub(controls.target); controls.target.add(d); defCam.position.add(d);
