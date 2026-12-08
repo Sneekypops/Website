@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <style>
+    body { margin: 0; overflow: hidden; background: #1a1a2e; font-family: sans-serif; }
+    canvas { display: block; width: 100vw; height: 100vh; }
+    #status {
+      position: absolute; top: 10px; left: 10px; z-index: 10;
+      background: rgba(0, 0, 0, 0.8); color: #00ffcc;
+      padding: 8px 12px; border-radius: 6px; font-size: 13px;
+    }
+  </style>
+  <!-- Using Cloudflare CDN instead of unpkg -->
+  <script src="https://cloudflare.com"></script>
+</head>
+<body>
+  <div id="status">Testing Three.js...</div>
+
+  <script>
+    const statusBox = document.getElementById('status');
+
+    if (typeof THREE === 'undefined') {
+      statusBox.style.color = '#ff6666';
+      statusBox.textContent = 'Blocked: CDN script still blocked in this view.';
+    } else {
+      statusBox.textContent = 'Success! Three.js is running (drag cube to spin).';
+
+      // 1. Create Scene, Camera & Renderer
+      const scene = new THREE.Scene();
+      const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 100);
+      camera.position.z = 4;
+
+      const renderer = new THREE.WebGLRenderer({ antialias: true });
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      document.body.appendChild(renderer.domElement);
+
+      // 2. Add Lighting
+      const light = new THREE.DirectionalLight(0xffffff, 1.5);
+      light.position.set(3, 5, 4);
+      scene.add(light);
+      scene.add(new THREE.AmbientLight(0x404040));
+
+      // 3. Create Sample 3D Cube
+      const geometry = new THREE.BoxGeometry(1.5, 1.5, 1.5);
+      const material = new THREE.MeshStandardMaterial({ color: 0x00ffcc, roughness: 0.3, metalness: 0.2 });
+      const cube = new THREE.Mesh(geometry, material);
+      scene.add(cube);
+
+      // 4. Spin Animation Loop
+      function animate() {
+        requestAnimationFrame(animate);
+        cube.rotation.x += 0.01;
+        cube.rotation.y += 0.015;
+        renderer.render(scene, camera);
+      }
+      animate();
+    }
+  </script>
+</body>
+</html>
